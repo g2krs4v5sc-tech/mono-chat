@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>MONO // Messenger</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        :root {
+            --bg-main: #000000;
+            --bg-elevated: #121212;
+            --bg-glass: rgba(16, 16, 16, 0.72);
+            --border-subtle: rgba(255, 255, 255, 0.14);
+            --text-primary: #ffffff;
+            --text-secondary: #8e8e93;
+            --msg-me-bg: #ffffff;
+            --msg-me-text: #000000;
+            --msg-other-bg: #1c1c1e;
+            --msg-other-text: #ffffff;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            background-color: #050505;
+            background-image: radial-gradient(circle at 50% 0%, #1a1a1a 0%, #000000 75%);
+            color: var(--text-primary);
+            height: 100dvh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+        }
+
+        /* Окно в стиле macOS на компьютере и на весь экран на iPhone */
+        .app-container {
+            width: 100%;
+            height: 100%;
+            max-width: 920px;
+            background: var(--bg-main);
+            display: flex;
+            flex-direction: column;
+            position: relative;
+        }
+
+        @media (min-width: 768px) {
+            .app-container {
+                height: 88dvh;
+                border: 1px solid var(--border-subtle);
+                border-radius: 26px;
+                box-shadow: 0 30px 60px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255,255,255,0.05);
+                overflow: hidden;
+            }
+        }
+
+        /* Верхняя панель с матовым стеклом */
+        header {
+            padding: 14px 22px;
+            padding-top: max(14px, env(safe-area-inset-top));
+            background: var(--bg-glass);
+            backdrop-filter: blur(24px);
+            -webkit-backdrop-filter: blur(24px);
+            border-bottom: 1px solid var(--border-subtle);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            z-index: 10;
+        }
+
+        .header-left {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+
+        .mac-dots {
+            display: none;
+            gap: 8px;
+        }
+
+        @media (min-width: 768px) {
+            .mac-dots {
+                display: flex;
+            }
+        }
+
+        .dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #2c2c2e;
+            border: 1px solid rgba(255,255,255,0.12);
+        }
+
+        .title-group h1 {
+            font-size: 17px;
+            font-weight: 600;
+            letter-spacing: -0.4px;
+        }
+
+        .status {
+            font-size: 12px;
+            color: var(--text-secondary);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            margin-top: 1px;
+        }
+
+        .status-indicator {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #ffffff;
+            box-shadow: 0 0 8px #ffffff;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.4; }
+        }
+
+        .header-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .pill-btn {
+            background: var(--bg-elevated);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-primary);
+            padding: 6px 13px;
+            border-radius: 99px;
+            font-size: 13px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .pill-btn:hover {
+            background: #242426;
+            border-color: rgba(255,255,255,0.25);
+        }
+
+        .pill-btn:active {
+            transform: scale(0.95);
+        }
+
+        /* Область сообщений */
+        #chat-box {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px 22px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            scroll-behavior: smooth;
+        }
+
+        #chat-box::-webkit-scrollbar {
+            width: 4px;
+        }
+
+        #chat-box::-webkit-scrollbar-thumb {
+            background: #2c2c2e;
+            border-radius: 4px;
+        }
+
+        .message-wrapper {
+            display: flex;
+            flex-direction: column;
+            max-width: 78%;
+            animation: msgPop 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        @keyframes msgPop {
+            from { opacity: 0; transform: translateY(10px) scale(0.97); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        .message-wrapper.me {
+            align-self: flex-end;
+            align-items: flex-end;
+        }
+
+        .message-wrapper.other {
+            align-self: flex-start;
+            align-items: flex-start;
+        }
+
+        .sender-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            margin-bottom: 4px;
+            padding: 0 4px;
+        }
+
+        .avatar-mini {
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #2c2c2e;
+            border: 1px solid var(--border-subtle);
+            color: #fff;
+            font-size: 9px;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-transform: uppercase;
+        }
+
+        .sender-name {
+            font-size: 11px;
+            color: var(--text-secondary);
+            font-weight: 500;
+        }
+
+        .bubble {
+            padding: 11px 16px;
+            border-radius: 20px;
+            font-size: 15px;
+            line-height: 1.42;
+            word-wrap: break-word;
+            white-space: pre-wrap;
+        }
+
+        .me .bubble {
+            background: var(--msg-me-bg);
+            color: var(--msg-me-text);
+            border-bottom-right-radius: 5px;
+            box-shadow: 0 4px 14px rgba(255, 255, 255, 0.08);
+        }
+
+        .other .bubble {
+            background: var(--msg-other-bg);
+            color: var(--msg-other-text);
+            border: 1px solid var(--border-subtle);
+            border-bottom-left-radius: 5px;
+        }
+
+        .timestamp {
+            font-size: 10px;
+            margin-top: 4px;
+            color: var(--text-secondary);
+            opacity: 0.65;
+            padding: 0 4px;
+        }
+
+        /* Панель ввода */
+        .input-area {
+            padding: 12px 18px;
+            padding-bottom: max(16px, env(safe-area-inset-bottom));
+            background: var(--bg-glass);
+            backdrop-filter: blur(24px);
+            -webkit-backdrop-filter: blur(24px);
+            border-top: 1px solid var(--border-subtle);
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        #message-input {
+            flex: 1;
+            background: var(--bg-elevated);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-primary);
+            padding: 12px 18px;
+            border-radius: 99px;
+            font-size: 15px;
+            outline: none;
+            transition: border-color 0.2s, background 0.2s;
+        }
+
+        #message-input:focus {
+            border-color: rgba(255, 255, 255, 0.45);
+            background: #18181a;
+        }
+
+        #message-input::placeholder {
+            color: #636366;
+        }
+
+        #send-btn {
+            background: #ffffff;
+            color: #000000;
+            border: none;
+            width: 42px;
+            height: 42px;
+            border-radius: 50%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+            transition: transform 0.15s ease, background 0.2s;
+            flex-shrink: 0;
+        }
+
+        #send-btn:hover {
+            background: #e5e5ea;
+        }
+
+        #send-btn:active {
+            transform: scale(0.9);
+        }
+
+        /* Модальное окно входа по ссылке */
+        #login-modal {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.85);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            padding: 20px;
+        }
+
+        .modal-card {
+            background: #111113;
+            border: 1px solid var(--border-subtle);
+            padding: 34px 26px;
+            border-radius: 28px;
+            width: 100%;
+            max-width: 360px;
+            text-align: center;
+            box-shadow: 0 25px 50px rgba(0,0,0,0.8);
+        }
+
+        .modal-logo {
+            width: 48px;
+            height: 48px;
+            background: #fff;
+            color: #000;
+            border-radius: 14px;
+            font-size: 20px;
+            font-weight: 800;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0 auto 18px;
+        }
+
+        .modal-card h2 {
+            font-size: 22px;
+            font-weight: 700;
+            letter-spacing: -0.5px;
+            margin-bottom: 8px;
+        }
+
+        .modal-card p {
+            font-size: 14px;
+            color: var(--text-secondary);
+            margin-bottom: 24px;
+            line-height: 1.4;
+        }
+
+        .modal-card input {
+            width: 100%;
+            background: #000000;
+            border: 1px solid var(--border-subtle);
+            color: #ffffff;
+            padding: 14px 16px;
+            border-radius: 16px;
+            font-size: 16px;
+            margin-bottom: 14px;
+            outline: none;
+            text-align: center;
+            transition: border-color 0.2s;
+        }
+
+        .modal-card input:focus {
+            border-color: #ffffff;
+        }
+
+        .modal-card button {
+            width: 100%;
+            background: #ffffff;
+            color: #000000;
+            border: none;
+            padding: 14px;
+            border-radius: 16px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }
+
+        .modal-card button:active {
+            opacity: 0.85;
+        }
+
+        /* Уведомление о копировании ссылки */
+        #toast {
+            position: fixed;
+            top: 76px;
+            left: 50%;
+            transform: translateX(-50%) translateY(-10px);
+            background: #ffffff;
+            color: #000000;
+            padding: 8px 16px;
+            border-radius: 99px;
+            font-size: 13px;
+            font-weight: 600;
+            opacity: 0;
+            pointer-events: none;
+            transition: all 0.25s ease;
+            z-index: 50;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+        }
+
+        #toast.show {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="toast">Ссылка скопирована!</div>
+
+    <!-- Экран входа для любого, кто открыл ссылку -->
+    <div id="login-modal" style="display: none;">
+        <div class="modal-card">
+            <div class="modal-logo">M</div>
+            <h2>MONO Chat</h2>
+            <p>Введи своё имя, чтобы войти в общий чат и писать сообщения</p>
+            <input type="text" id="username-input" placeholder="Твоё имя..." maxlength="20" autocomplete="off">
+            <button onclick="saveUsername()">Войти в чат</button>
+        </div>
+    </div>
+
+    <div class="app-container">
+        <header>
+            <div class="header-left">
+                <div class="mac-dots">
+                    <div class="dot"></div>
+                    <div class="dot"></div>
+                    <div class="dot"></div>
+                </div>
+                <div class="title-group">
+                    <h1>MONO</h1>
+                    <div class="status">
+                        <span class="status-indicator"></span>
+                        <span>Live • Общий чат</span>
+                    </div>
+                </div>
+            </div>
+            <div class="header-actions">
+                <button class="pill-btn" onclick="copyInviteLink()" title="Скопировать ссылку для друзей">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                    </svg>
+                    <span>Ссылка</span>
+                </button>
+                <button class="pill-btn" id="current-user-btn" onclick="changeUsername()">Имя</button>
+            </div>
+        </header>
+
+        <div id="chat-box"></div>
+
+        <form class="input-area" onsubmit="sendMessage(event)">
+            <input type="text" id="message-input" placeholder="Написать сообщение..." autocomplete="off">
+            <button type="submit" id="send-btn" aria-label="Отправить">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="12" y1="19" x2="12" y2="5"></line>
+                    <polyline points="5 12 12 5 19 12"></polyline>
+                </svg>
+            </button>
+        </form>
+    </div>
+
+    <script>
+        const socket = io();
+        const chatBox = document.getElementById('chat-box');
+        const messageInput = document.getElementById('message-input');
+        const loginModal = document.getElementById('login-modal');
+        const usernameInput = document.getElementById('username-input');
+        const currentUserBtn = document.getElementById('current-user-btn');
+
+        let currentUser = localStorage.getItem('mono_username');
+
+        function initUser() {
+            if (!currentUser) {
+                loginModal.style.display = 'flex';
+                setTimeout(() => usernameInput.focus(), 100);
+            } else {
+                loginModal.style.display = 'none';
+                currentUserBtn.textContent = currentUser;
+            }
+        }
+
+        function saveUsername() {
+            const val = usernameInput.value.trim();
+            if (val) {
+                currentUser = val;
+                localStorage.setItem('mono_username', currentUser);
+                currentUserBtn.textContent = currentUser;
+                loginModal.style.display = 'none';
+                location.reload();
+            }
+        }
+
+        function changeUsername() {
+            usernameInput.value = currentUser || '';
+            loginModal.style.display = 'flex';
+            setTimeout(() => usernameInput.focus(), 100);
+        }
+
+        function copyInviteLink() {
+            navigator.clipboard.writeText(window.location.href).then(() => {
+                const toast = document.getElementById('toast');
+                toast.classList.add('show');
+                setTimeout(() => toast.classList.remove('show'), 2000);
+            });
+        }
+
+        usernameInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') saveUsername();
+        });
+
+        function renderMessage(data) {
+            const isMe = data.username === currentUser;
+            const wrapper = document.createElement('div');
+            wrapper.className = `message-wrapper ${isMe ? 'me' : 'other'}`;
+
+            let html = '';
+            if (!isMe) {
+                const initial = escapeHtml(data.username.charAt(0));
+                html += `
+                    <div class="sender-row">
+                        <div class="avatar-mini">${initial}</div>
+                        <div class="sender-name">${escapeHtml(data.username)}</div>
+                    </div>
+                `;
+            }
+            html += `<div class="bubble">${escapeHtml(data.text)}</div>`;
+            html += `<div class="timestamp">${data.timestamp}</div>`;
+
+            wrapper.innerHTML = html;
+            chatBox.appendChild(wrapper);
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        socket.on('load_history', (history) => {
+            chatBox.innerHTML = '';
+            history.forEach(msg => renderMessage(msg));
+        });
+
+        socket.on('new_message', (data) => {
+            renderMessage(data);
+        });
+
+        function sendMessage(e) {
+            e.preventDefault();
+            const text = messageInput.value.trim();
+            if (!text || !currentUser) return;
+
+            socket.emit('send_message', {
+                username: currentUser,
+                text: text
+            });
+
+            messageInput.value = '';
+            messageInput.focus();
+        }
+
+        initUser();
+    </script>
+</body>
+</html>
